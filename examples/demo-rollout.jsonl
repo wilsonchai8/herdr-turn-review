@@ -1,0 +1,10 @@
+{"type":"session_meta","payload":{"id":"demo-session","cwd":"/example/project","cli_version":"synthetic"}}
+{"type":"event_msg","payload":{"type":"task_started","turn_id":"demo-turn-1"}}
+{"type":"event_msg","payload":{"type":"item_completed","turn_id":"demo-turn-1","item":{"type":"UserMessage","content":[{"type":"text","text":"新增一个问候函数"}]}}}
+{"type":"event_msg","payload":{"type":"item_completed","turn_id":"demo-turn-1","item":{"type":"FileChange","id":"demo-add","status":"completed","changes":{"hello.py":{"type":"add","content":"def greet():\n    return 'hello'\n"}}}}}
+{"type":"event_msg","payload":{"type":"task_complete","turn_id":"demo-turn-1"}}
+{"type":"event_msg","payload":{"type":"task_started","turn_id":"demo-turn-2"}}
+{"type":"event_msg","payload":{"type":"item_completed","turn_id":"demo-turn-2","item":{"type":"UserMessage","content":[{"type":"text","text":"将问候语改成中文"}]}}}
+{"type":"event_msg","payload":{"type":"item_completed","turn_id":"demo-turn-2","item":{"type":"FileChange","id":"exec-demo-update","status":"completed","changes":{"hello.py":{"type":"update","unified_diff":"@@ -1,2 +1,2 @@\n def greet():\n-    return 'hello'\n+    return '你好'\n","move_path":null}}}}}
+{"type":"event_msg","payload":{"type":"item_completed","turn_id":"demo-turn-2","item":{"type":"CommandExecution","command":"touch unrelated.txt"}}}
+{"type":"event_msg","payload":{"type":"task_complete","turn_id":"demo-turn-2"}}

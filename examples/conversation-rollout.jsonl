@@ -1,0 +1,5 @@
+{"type":"session_meta","payload":{"id":"conversation-demo","cwd":"/example/project","cli_version":"synthetic"}}
+{"type":"event_msg","payload":{"type":"task_started","turn_id":"question-1"}}
+{"type":"event_msg","payload":{"type":"item_completed","turn_id":"question-1","item":{"type":"UserMessage","id":"user-1","content":[{"type":"text","text":"这个插件的用途是什么？"}]}}}
+{"type":"event_msg","payload":{"type":"item_completed","turn_id":"question-1","item":{"type":"AgentMessage","id":"answer-1","phase":"final_answer","content":[{"type":"Text","text":"按 Codex 对话轮次查看文件修改。没有代码修改时，展示用户问题和 AI 回答。"}]}}}
+{"type":"event_msg","payload":{"type":"task_complete","turn_id":"question-1"}}

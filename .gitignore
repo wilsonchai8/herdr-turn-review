@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+dist/
+.runtime/
+.env
+.env.*
+!.env.example
+.aws/
+.codex/
+/docs/development-log.md
+/.git-local/

@@ -1,0 +1,9 @@
+# 复制到 ~/.config/herdr/plugins/config/local.herdr-turn-review/config.toml
+# 或通过 HERDR_TURN_REVIEW_CONFIG / --config 指定此文件。
+[editor]
+command = ["code", "--reuse-window", "--goto", "{file}:{line}"]
+wait = false
+
+# 终端编辑器示例（替换上面的 editor 表内容）：
+# command = ["nvim", "+{line}", "{file}"]
+# wait = true
