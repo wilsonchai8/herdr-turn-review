@@ -4,7 +4,7 @@ English | [简体中文](herdr-integration.zh-CN.md)
 
 ## Normal Workflow
 
-Follow the [README](../README.md#installation) to install from GitHub with `herdr plugin install OWNER/REPO`, replacing `OWNER/REPO` with the actual repository. Then configure Session ID display and use the plugin action. No local registration command is needed for this installation method.
+Follow the [README](../README.md#installation) to install from GitHub with `herdr plugin install wilsonchai8/herdr-turn-review`. Then configure Session ID display and use the plugin action. No local registration command is needed for this installation method.
 
 For a source checkout or release archive, register the local directory once from a regular herdr terminal:
 

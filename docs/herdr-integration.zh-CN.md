@@ -4,7 +4,7 @@
 
 ## 正常使用流程
 
-推荐按 [README](../README.zh-CN.md#安装) 使用 `herdr plugin install OWNER/REPO` 从 GitHub 安装，其中 `OWNER/REPO` 替换为实际仓库地址。安装后直接配置 Session ID 并使用插件动作，无需执行本地注册命令。
+推荐按 [README](../README.zh-CN.md#安装) 使用 `herdr plugin install wilsonchai8/herdr-turn-review` 从 GitHub 安装。安装后直接配置 Session ID 并使用插件动作，无需执行本地注册命令。
 
 源码或发行包安装时，在 herdr 普通终端中完成一次本地注册：
 

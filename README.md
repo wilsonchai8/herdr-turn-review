@@ -31,16 +31,16 @@ Confirm Python is 3.11+ and herdr is 0.9.0 or later.
 
 ### 2. Install from GitHub (Recommended)
 
-Replace `OWNER/REPO` below with the owner and repository name from this GitHub repository's address, then run:
+Run:
 
 ```sh
-herdr plugin install OWNER/REPO
+herdr plugin install wilsonchai8/herdr-turn-review
 ```
 
 You can also select a published version tag:
 
 ```sh
-herdr plugin install OWNER/REPO --ref v0.1.0
+herdr plugin install wilsonchai8/herdr-turn-review --ref v0.1.0
 ```
 
 Check the plugin list and confirm that `local.herdr-turn-review` is installed and enabled:
@@ -131,7 +131,7 @@ Run the installation command in a regular terminal managed by herdr. Confirm tha
 
 **The plugin action is missing**
 
-Run `herdr plugin list --json` and confirm that `local.herdr-turn-review` is registered and enabled. For a GitHub installation, rerun `herdr plugin install OWNER/REPO` and follow its prompts. For a source or archive installation, ensure the directory still exists and rerun `--install` after moving or updating it.
+Run `herdr plugin list --json` and confirm that `local.herdr-turn-review` is registered and enabled. For a GitHub installation, rerun `herdr plugin install wilsonchai8/herdr-turn-review` and follow its prompts. For a source or archive installation, ensure the directory still exists and rerun `--install` after moving or updating it.
 
 **The overlay is empty or says “Waiting for session”**
 

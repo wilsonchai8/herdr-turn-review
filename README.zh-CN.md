@@ -31,16 +31,16 @@ herdr --version
 
 ### 2. 从 GitHub 安装（推荐）
 
-将下面的 `OWNER/REPO` 替换为本 GitHub 仓库地址中的“所有者/仓库名”，然后执行：
+执行以下命令：
 
 ```sh
-herdr plugin install OWNER/REPO
+herdr plugin install wilsonchai8/herdr-turn-review
 ```
 
 也可指定已发布的版本标签：
 
 ```sh
-herdr plugin install OWNER/REPO --ref v0.1.0
+herdr plugin install wilsonchai8/herdr-turn-review --ref v0.1.0
 ```
 
 安装后检查插件列表，确认 `local.herdr-turn-review` 已安装并启用：
@@ -131,7 +131,7 @@ wait = false
 
 **找不到插件动作**
 
-运行 `herdr plugin list --json`，确认 `local.herdr-turn-review` 已注册并启用。GitHub 安装可重新执行 `herdr plugin install OWNER/REPO` 并按提示处理。源码或发行包安装需确认目录仍存在，更新或移动目录后重新执行 `--install`。
+运行 `herdr plugin list --json`，确认 `local.herdr-turn-review` 已注册并启用。GitHub 安装可重新执行 `herdr plugin install wilsonchai8/herdr-turn-review` 并按提示处理。源码或发行包安装需确认目录仍存在，更新或移动目录后重新执行 `--install`。
 
 **打开后为空或显示“等待会话”**
 
