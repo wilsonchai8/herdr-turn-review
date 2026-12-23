@@ -5,6 +5,7 @@ dist/
 .env
 .env.*
 !.env.example
+.agents/
 .aws/
 .codex/
 /docs/development-log.md
