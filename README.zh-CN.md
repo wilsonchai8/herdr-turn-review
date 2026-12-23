@@ -2,18 +2,18 @@
 
 [English](README.md) | 简体中文
 
-在 herdr 中查看 Codex CLI 每轮对话产生的代码差异，无需 Git。没有代码修改的轮次显示用户问题和 AI 最终回答。
+在 herdr 中查看 Codex CLI 和 Claude Code 每轮对话产生的代码差异，无需 Git。没有代码修改的轮次显示用户问题和 AI 最终回答。
 
-目前仅支持 Codex CLI。插件界面使用英文，用户问题、AI 回答和代码内容保留原文。
+支持 Codex CLI 和 Claude Code。插件界面使用英文，用户问题、AI 回答和代码内容保留原文。
 
-插件读取 Codex 的会话 JSONL，只展示 Codex 文件修改记录；shell 命令或其他程序产生的变更不在范围内。默认使用悬浮窗，自动识别当前 Codex 会话，无需填写日志路径或会话 ID。
+插件读取 Codex 和 Claude Code 的会话 JSONL，只展示其中记录的文件修改（Codex 的 FileChange，Claude Code 的 Edit、MultiEdit 和 Write）；shell 命令或其他程序产生的变更不在范围内。默认使用悬浮窗，自动识别当前 Codex 或 Claude Code 会话，无需填写日志路径或会话 ID。
 
 ## 环境要求
 
 - Linux。
 - Python 3.11+，包含 `curses`，无需安装第三方 Python 依赖。
 - 已安装并运行 [herdr](https://github.com/herdrdev/herdr)，版本 0.9.0 或以上。
-- 在 herdr 终端中使用的 Codex CLI，以及可读取的本地会话日志。
+- 在 herdr 终端中使用的 Codex CLI 或 Claude Code，以及可读取的本地会话日志。
 
 ## 安装
 
@@ -71,6 +71,8 @@ status_line = ["session-id"]
 
 可以在 herdr 中为该插件动作配置快捷键；插件不预设或覆盖快捷键。正常使用无需手动创建分屏，也无需输入 JSONL 路径。
 
+**Claude Code**：无需上面的 Session ID 配置，它只适用于 Codex。插件通过 Claude Code 自己的进程登记（`~/.claude/sessions`，或 `$CLAUDE_CONFIG_DIR/sessions`）识别会话，聚焦 Claude Code 终端后打开同一个动作即可。
+
 ### 源码或发行包安装（备选）
 
 在本仓库页面点击 **Code → Download ZIP**，解压到准备长期保留的目录；也可按 [发行包说明](docs/release.zh-CN.md#构建和使用) 校验并解压发行包。
@@ -107,7 +109,7 @@ chmod +x bin/herdr-turn-review
 | `r` | 刷新会话定位与日志 |
 | `q` | 关闭悬浮窗 |
 
-有代码修改时，用户问题横跨文件和代码差异两栏，显示在两栏共同的上方，随选中轮次切换并自动换行；较长问题以省略号标记截断，为文件列表和差异保留空间。代码差异按轮内操作顺序展示；无代码修改时显示“Question”和“AI Response”。它展示的是各次操作的差异，不合并为整轮开始与结束之间的净差异。
+有代码修改时，用户问题横跨文件和代码差异两栏，显示在两栏共同的上方，随选中轮次切换并自动换行；较长问题以省略号标记截断，为文件列表和差异保留空间。代码差异按轮内操作顺序展示；无代码修改时显示“Question”和“AI Response”，AI 回答按 Markdown 渲染（标题、列表、代码块与行内代码、强调、链接、引用、表格），用户问题保持原文。它展示的是各次操作的差异，不合并为整轮开始与结束之间的净差异。
 
 ## 配置外部编辑器
 
@@ -146,6 +148,8 @@ wait = false
 ```sh
 ./bin/herdr-turn-review examples/demo-rollout.jsonl
 ```
+
+Claude Code 示例为 `examples/demo-claude.jsonl`。
 
 ## 更多说明
 

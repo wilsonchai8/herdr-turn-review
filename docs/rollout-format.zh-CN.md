@@ -145,3 +145,40 @@ Turn 新增 answers 字符串列表，从 event_msg/item_completed 的 AgentMess
 首次定位仅倒查所需范围，未请求的更早记录不提前解码；不存在单独的全会话统计阶段。元数据和边界查找可能有少量额外读取，单个轮次很大时所需字节数也会增加。普通完整导出保留原有行为。
 
 界面后台读取结果通过递增的读取版本匹配，不能仅用 Python 对象 id 判断，以避免对象地址复用导致旧结果覆盖新来源。分页窗口合入后按轮次 ID 保持选中位置；完整 CLI 导出不受分页影响。
+
+## Claude Code 会话记录
+
+2026-12-21 对照本机 Claude Code 2.1.353 的日志，以及在该版本上实际记录的 Write 和 Edit 结果进行检查。本文描述实际观测，不代表稳定协议。
+
+每行是一个 JSON 对象，包含 `type`、`uuid`、`parentUuid`、`sessionId`、`cwd`、`version` 和 `isSidechain`。日志没有会话头记录，会话 ID 和工作目录取自最先携带它们的记录。`mode`、`file-history-snapshot`、`attachment`、`progress` 等非消息记录会被忽略。
+
+| type | 作用 |
+| --- | --- |
+| user | 用户提问开始一轮。工具结果是 `user` 记录中的 `tool_result` 块，不会开始新一轮。 |
+| assistant | `message.content` 包含 thinking、text 和 tool_use 块，通常每条记录一个块。 |
+
+真实提问的 `isMeta` 和 `isSidechain` 为空或 false，且不含 `tool_result` 块。斜杠命令和本地命令输出同样以 `user` 记录保存，文本以 `<command-name>`、`<local-command-stdout>` 等标签开头，它们不算轮次。轮次 ID 取提问记录的 `uuid`。
+
+不含 `tool_use` 块的 assistant 消息是对应轮次的最终回答。同一条消息的各个块共用 `message.id` 并分行写入，因此同一条消息中位于工具调用之前的文本不作为最终回答。
+
+文件修改取自 `Edit`、`MultiEdit` 或 `Write` 对应 `tool_result` 的 `toolUseResult`：
+
+```json
+{
+  "type": "user",
+  "toolUseResult": {
+    "filePath": "/example/main.py",
+    "originalFile": "old\n",
+    "structuredPatch": [
+      {"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-old", "+new"]}
+    ],
+    "userModified": false,
+    "replaceAll": false
+  },
+  "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call-example", "content": "updated"}]}
+}
+```
+
+新建文件是 `type = create` 的 `Write` 结果，带完整 `content`。覆盖已有文件时 `type = update`，并像 `Edit` 一样带有补丁。工具调用通过 `tool_use_id` 与结果对应。带 `is_error`、带中断标记或没有可用补丁的结果记为诊断，不予展示。缺少 `structuredPatch` 时，由 `originalFile` 和日志中记录的新文本计算差异。同一轮次内按工具调用 ID 去重。
+
+不解析 `Bash` 命令，包括 `apply_patch`。子代理记录（`isSidechain`）不会开始轮次。

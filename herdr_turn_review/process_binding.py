@@ -44,7 +44,7 @@ def process_candidates(pid, proc_root=Path('/proc')):
     return candidates
 
 
-def recover_session(binary, pane_id):
+def foreground_pids(binary, pane_id):
     from .host import call
     result = call(binary, ['pane', 'process-info', '--pane', pane_id])
     if not result['ok']:
@@ -58,11 +58,21 @@ def recover_session(binary, pane_id):
             raise ValueError('Invalid process list')
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise ValueError(f'Cannot read source pane processes: {error}') from error
+    return [process['pid'] for process in processes
+            if isinstance(process, dict) and isinstance(process.get('pid'), int)
+            and not isinstance(process['pid'], bool) and process['pid'] > 0]
+
+
+def recover_session(binary, pane_id, agent='codex'):
+    pids = foreground_pids(binary, pane_id)
+    if agent == 'claude':
+        from .claude import registry_session
+        if not pids:
+            raise ValueError('No foreground process for the source pane')
+        return registry_session(pids)
     candidates = []
-    for process in processes:
-        pid = process.get('pid') if isinstance(process, dict) else None
-        if isinstance(pid, int) and not isinstance(pid, bool) and pid > 0:
-            candidates.extend(process_candidates(pid))
+    for pid in pids:
+        candidates.extend(process_candidates(pid))
     identifiers = {item['session_id'] for item in candidates}
     if not identifiers:
         raise ValueError('No confirmed log, writer lock, or TUI session reference lock found (possibly no /proc access)')

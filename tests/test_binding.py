@@ -64,10 +64,15 @@ class BindingTest(unittest.TestCase):
             result = codex_agent('herdr', 'old-pane', 'terminal-code')
         self.assertEqual(result['pane_id'], 'moved-pane')
 
-    def test_wrong_agent_is_rejected(self):
-        with patch('herdr_turn_review.host.call', return_value=agents(kind='claude')):
-            with self.assertRaisesRegex(ValueError, 'is not Codex'):
+    def test_unsupported_agent_is_rejected(self):
+        with patch('herdr_turn_review.host.call', return_value=agents(kind='gemini')):
+            with self.assertRaisesRegex(ValueError, 'is not Codex or Claude Code'):
                 codex_agent('herdr', 'codex-pane')
+
+    def test_claude_source_is_accepted_with_its_agent_name(self):
+        with patch('herdr_turn_review.host.call', return_value=agents(kind='claude')):
+            current = codex_agent('herdr', 'codex-pane')
+        self.assertEqual((current['agent'], current['session_id']), ('claude', 'demo-session'))
 
     def test_bound_ui_switches_when_codex_native_session_changes(self):
         ui = ReviewUI(sessions_root=self.root, binding={'binary': 'herdr', 'pane_id': 'codex-pane'})
@@ -106,6 +111,60 @@ class BindingTest(unittest.TestCase):
             self.refresh(ui, 1)
         self.assertIsNone(ui.reader)
         self.assertIn('Waiting for herdr', ui.error)
+
+    def test_startup_retries_before_five_seconds_and_restores_normal_interval(self):
+        ui = ReviewUI(sessions_root=self.root, project='/example/project',
+                      binding={'binary': 'herdr', 'pane_id': 'codex-pane'})
+        self.addCleanup(ui.close)
+        with patch('herdr_turn_review.host.call', return_value=agents(None)) as query:
+            self.refresh(ui, 1)
+            self.assertIsNone(ui.reader)
+            calls = query.call_count
+            self.refresh(ui, 1.5)
+            self.assertEqual(query.call_count, calls)
+        with patch('herdr_turn_review.host.call', return_value=agents()) as query:
+            self.refresh(ui, 2.1)
+            self.assertGreater(query.call_count, 0)
+            self.assertEqual(ui.report['session']['id'], 'demo-session')
+            self.assertFalse(ui.error)
+            calls = query.call_count
+            self.refresh(ui, 3.2)
+            self.assertEqual(query.call_count, calls)
+            self.refresh(ui, 7.2)
+            self.assertGreater(query.call_count, calls)
+
+    def test_startup_retries_when_confirmed_session_log_is_not_written_yet(self):
+        self.source.unlink()
+        ui = ReviewUI(sessions_root=self.root,
+                      binding={'binary': 'herdr', 'pane_id': 'codex-pane'})
+        self.addCleanup(ui.close)
+        with patch('herdr_turn_review.host.call', return_value=agents()):
+            self.refresh(ui, 1)
+            self.assertEqual(ui.bound_session_id, 'demo-session')
+            self.assertIsNone(ui.reader)
+            self.assertIn('waiting for its log', ui.error)
+            self.source.write_bytes(FIXTURE.read_bytes())
+            self.refresh(ui, 2.1)
+        self.assertEqual(ui.reader.source, self.source)
+        self.assertEqual(ui.report['session']['id'], 'demo-session')
+
+    def test_statusline_appearing_after_open_is_detected_on_fast_retry(self):
+        identifier = '00000000-0000-4000-8000-000000000001'
+        source = self.root / f'rollout-date-{identifier}.jsonl'
+        source.write_bytes(FIXTURE.read_bytes().replace(b'demo-session', identifier.encode()))
+        ui = ReviewUI(sessions_root=self.root, project='/example/project',
+                      binding={'binary': 'herdr', 'pane_id': 'codex-pane'})
+        self.addCleanup(ui.close)
+        with patch('herdr_turn_review.host.call', return_value=agents(None)), \
+                patch('herdr_turn_review.process_binding.recover_session', side_effect=ValueError('no source lock')), \
+                patch.object(ui._locator.terminal_locator, 'read_screen', return_value='Starting Codex...') as screen:
+            self.refresh(ui, 1)
+            self.assertIsNone(ui.reader)
+            screen.return_value = f'› \nmodel · {identifier}\n? for shortcuts'
+            self.refresh(ui, 2.1)
+        self.assertEqual(ui.reader.source, source)
+        self.assertEqual(ui.source_diagnostics['session_source'], 'terminal_statusline')
+        self.assertFalse(ui.error)
 
 
 if __name__ == '__main__':

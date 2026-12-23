@@ -24,9 +24,18 @@ def action_pane():
         raise ValueError(f'Cannot read herdr action context: {error}') from error
 
 
+def source_root(agent):
+    """Codex 与 Claude Code 的会话日志目录不同，按来源分别定位。"""
+    if agent == 'claude':
+        from .claude import claude_root
+        return claude_root()
+    return session_root()
+
+
 def codex_agent(binary, pane_id, terminal_id=None):
+    """读取来源分屏的 agent 信息；Codex 和 Claude Code 共用同一流程。"""
     if not pane_id and not terminal_id:
-        raise ValueError('No source pane; focus Codex before opening the plugin')
+        raise ValueError('No source pane; focus Codex or Claude Code before opening the plugin')
     from .host import call
     result = call(binary, ['agent', 'list'])
     if not result['ok']:
@@ -44,14 +53,16 @@ def codex_agent(binary, pane_id, terminal_id=None):
     agent = matches[0]
     native = agent.get('agent_session')
     native = native if isinstance(native, dict) else {}
-    if (native.get('agent') or agent.get('agent')) != 'codex':
-        raise ValueError('Source pane is not Codex; focus Codex before opening the plugin')
+    name = native.get('agent') or agent.get('agent')
+    if name not in ('codex', 'claude'):
+        raise ValueError('Source pane is not Codex or Claude Code; focus Codex or Claude Code before opening the plugin')
     if not isinstance(agent.get('pane_id'), str) or not agent['pane_id']:
         raise ValueError('Source Codex has no pane ID')
     identifier = native.get('value')
     terminal = agent.get('terminal_id')
     cwd = agent.get('cwd')
     return {'pane_id': agent['pane_id'], 'terminal_id': terminal if isinstance(terminal, str) else None,
+            'agent': name,
             'cwd': cwd if isinstance(cwd, str) and cwd else None,
             'session_id': identifier if isinstance(identifier, str) and identifier else None}
 
@@ -68,13 +79,25 @@ def matches_rollout(path, identifier):
         return False
 
 
-def find_rollout(identifier, root=None):
+def matches_log(path, identifier, agent='codex'):
+    if agent == 'claude':
+        from .claude import matches_claude_log
+        return matches_claude_log(path, identifier)
+    return matches_rollout(path, identifier)
+
+
+def find_rollout(identifier, root=None, agent='codex'):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', identifier):
-        raise ValueError('herdr returned an invalid Codex session ID')
-    root = Path(root) if root is not None else session_root()
+        raise ValueError('herdr returned an invalid session ID')
+    root = Path(root) if root is not None else source_root(agent)
+    if agent == 'claude':
+        from .claude import matches_claude_log
+        pattern, validate = f'{identifier}.jsonl', matches_claude_log
+    else:
+        pattern, validate = f'rollout-*-{identifier}.jsonl', matches_rollout
     matches = []
-    for path in root.rglob(f'rollout-*-{identifier}.jsonl'):
-        if matches_rollout(path, identifier):
+    for path in root.rglob(pattern):
+        if validate(path, identifier):
             matches.append(path.resolve())
     matches = sorted(set(matches))
     if not matches:
@@ -93,18 +116,20 @@ class RolloutLocator:
         self.terminal_locator = TerminalLocator()
         self.diagnostic_path = diagnostic_path
 
-    def resolve(self, identifier, root, force=False):
-        key = (str(Path(root).resolve()), identifier)
+    def resolve(self, identifier, root, force=False, agent='codex'):
+        key = (agent, str(Path(root).resolve()), identifier)
         cached = self.cache.pop(key, None)
-        if not force and cached is not None and matches_rollout(cached, identifier):
+        if not force and cached is not None and matches_log(cached, identifier, agent):
             self.cache[key] = cached
             return cached
-        path = find_rollout(identifier, root)
-        self.remember(identifier, root, path)
+        path = find_rollout(identifier, root, agent)
+        self.cache[key] = path
+        while len(self.cache) > 16:
+            self.cache.popitem(last=False)
         return path
 
-    def remember(self, identifier, root, path):
-        key = (str(Path(root).resolve()), identifier)
+    def remember(self, identifier, root, path, agent='codex'):
+        key = (agent, str(Path(root).resolve()), identifier)
         self.cache.pop(key, None)
         self.cache[key] = path
         while len(self.cache) > 16:
@@ -134,8 +159,13 @@ class RolloutLocator:
 
     def _binding(self, context, root, force, trace):
         current = codex_agent(context['binary'], context.get('pane_id'), context.get('terminal_id'))
+        agent = current.get('agent') or 'codex'
+        if agent != 'codex':
+            root = context.get('claude_root') or source_root(agent)
+        label = 'Claude Code' if agent == 'claude' else 'Codex'
         trace.update(source_pane=current['pane_id'], source_terminal=current['terminal_id'],
-                     project=current['cwd'], native_session_id=current['session_id'])
+                     project=current['cwd'], native_session_id=current['session_id'], agent=agent,
+                     sessions_root=str(root), sessions_root_exists=Path(root).is_dir())
         identifier = current['session_id']
         recovered = None
         if not identifier:
@@ -163,7 +193,7 @@ class RolloutLocator:
             trace['stage'] = 'process_lookup'
             from .process_binding import recover_session
             try:
-                recovered = recover_session(binary=context['binary'], pane_id=current['pane_id'])
+                recovered = recover_session(binary=context['binary'], pane_id=current['pane_id'], agent=agent)
                 identifier = recovered['session_id']
                 current['session_id'] = identifier
                 current['session_source'] = 'source_process'
@@ -174,20 +204,21 @@ class RolloutLocator:
                     if screen_error is not None:
                         raise screen_error
                     recovered = self.terminal_locator.recover(context['binary'], current['pane_id'],
-                                                              current['cwd'], root, force, screen=screen)
+                                                              current['cwd'], root, force, screen=screen,
+                                                              agent=agent)
                     identifier = recovered['session_id']
                     current['session_id'] = identifier
                     current['session_source'] = 'terminal_question'
                 except ValueError as terminal_error:
                     return {'binding': current, 'path': None,
-                            'error': f'Waiting for herdr to provide the current Codex session ID; terminal detection failed: {terminal_error}; read-only process detection failed: {error}'}
+                            'error': f'Waiting for herdr to provide the current {label} session ID; terminal detection failed: {terminal_error}; read-only process detection failed: {error}'}
         try:
             trace['stage'] = 'log_lookup'
             if recovered is not None:
-                path = recovered['path'] or self.resolve(identifier, recovered['root'], force)
-                self.remember(identifier, root, path)
+                path = recovered['path'] or self.resolve(identifier, recovered['root'], force, agent)
+                self.remember(identifier, root, path, agent)
             else:
-                path = self.resolve(identifier, root, force)
+                path = self.resolve(identifier, root, force, agent)
             return {'binding': current, 'path': path, 'error': ''}
         except (ValueError, OSError) as error:
             return {'binding': current, 'path': None, 'error': str(error)}

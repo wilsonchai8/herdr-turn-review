@@ -30,6 +30,7 @@ class Screen:
         self.size = size
         self.writes = []
         self.cells = []
+        self.attributes = []
 
     def getmaxyx(self):
         return self.size
@@ -37,10 +38,12 @@ class Screen:
     def erase(self):
         self.writes.clear()
         self.cells.clear()
+        self.attributes.clear()
 
     def addstr(self, y, x, text, attr):
         self.writes.append(text)
         self.cells.append((y, x, text))
+        self.attributes.append((y, x, text, attr))
 
     def refresh(self):
         pass

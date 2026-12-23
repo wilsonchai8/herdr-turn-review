@@ -9,10 +9,22 @@ import sys
 import time
 import unicodedata
 
-from .history import PagedRolloutReader
+from .claude import ClaudeReader, reader_for
+from .markdown import render as render_markdown
 from .sessions import discover_sessions
 from .background import BackgroundTask
 from .binding import RolloutLocator
+
+
+def discover_project_sessions(root, project):
+    """独立浏览时同时列出当前项目的 Codex 和 Claude Code 会话。"""
+    from .claude import claude_root, claude_sessions
+    sessions = discover_sessions(root, project)
+    try:
+        sessions.extend(claude_sessions(claude_root(), project))
+    except OSError:
+        pass
+    return sorted(sessions, key=lambda session: (-session.get('mtime', 0), str(session['path'])))
 
 
 def safe_text(text):
@@ -65,6 +77,82 @@ def wrap_diff_lines(lines, width):
     return [(fragment, kind) for line, kind in lines for fragment in wrap_text(line, width)]
 
 
+def wrap_runs(runs, width):
+    """按显示列折行带样式的片段行；续行以 ↪ 开头并沿用被折字符的样式。"""
+    if width < 2:
+        raise ValueError('Wrap width must be at least 2 columns')
+    rows = []
+    current = []
+    used = 0
+
+    def append(text, style):
+        if current and current[-1][1] == style:
+            current[-1] = (current[-1][0] + text, style)
+        else:
+            current.append((text, style))
+
+    for text, style in runs:
+        for char in safe_text(text):
+            size = cell_width(char)
+            if used + size > width and used > 0:
+                rows.append(current)
+                current = []
+                used = 0
+                if width >= 4:
+                    append('↪ ', style)
+                    used = 2
+            append(char, style)
+            used += size
+    rows.append(current)
+    return rows
+
+
+def scroll_runs(runs, columns):
+    """关闭自动换行后向左横向滚动：去掉前 columns 显示列，宽字符不拆分。"""
+    remaining = columns
+    result = []
+    for text, style in runs:
+        chars = safe_text(text)
+        if remaining <= 0:
+            kept = chars
+        else:
+            pieces = []
+            for char in chars:
+                size = cell_width(char)
+                if remaining >= size:
+                    remaining -= size
+                    continue
+                if remaining > 0:
+                    remaining = 0
+                    continue
+                pieces.append(char)
+            kept = ''.join(pieces)
+        if kept:
+            if result and result[-1][1] == style:
+                result[-1] = (result[-1][0] + kept, style)
+            else:
+                result.append((kept, style))
+    return result
+
+
+def run_attr(style, colors=None):
+    """Markdown 片段样式到 curses 属性的映射。"""
+    colors = curses.has_colors() if colors is None else colors
+    if style == 'heading':
+        return curses.A_BOLD | (curses.color_pair(3) if colors else 0)
+    if style == 'bold':
+        return curses.A_BOLD
+    if style == 'bold_italic':
+        return curses.A_BOLD | getattr(curses, 'A_ITALIC', curses.A_DIM)
+    if style == 'italic':
+        return getattr(curses, 'A_ITALIC', curses.A_DIM)
+    if style in ('quote', 'strike', 'rule', 'table'):
+        return curses.A_DIM
+    if style in ('code', 'code_block'):
+        return curses.color_pair(4) if colors else 0
+    return 0
+
+
 def tail_text(text, width):
     if clip_text(text, width) == text:
         return text
@@ -113,16 +201,27 @@ def operation_lines(file):
     return lines
 
 
-def conversation_lines(turn, width=40):
-    lines = [('Question', 'heading'), ('', 'normal')]
+def conversation_runs(turn, width=40):
+    """无文件修改的轮次：问题保持原文，AI 回答按 Markdown 渲染为带样式的片段行。"""
+    rows = [[('Question', 'heading')], []]
     for text in turn.get('inputs', []) or ['(No question recorded)']:
-        lines.extend((line, 'normal') for line in text.splitlines())
-        lines.append(('', 'normal'))
-    lines.extend([('─' * width, 'heading'), ('', 'normal'), ('AI Response', 'heading'), ('', 'normal')])
+        rows.extend([[(line, 'normal')] for line in text.splitlines()] or [[]])
+        rows.append([])
+    rows.extend([[('─' * width, 'heading')], [], [('AI Response', 'heading')], []])
     placeholder = '(AI is responding...)' if turn['status'] == 'running' else '(Turn interrupted; no final response recorded)' if turn['status'] == 'aborted' else '(No AI response recorded)'
-    for text in turn.get('answers', []) or [placeholder]:
-        lines.extend((line, 'normal') for line in text.splitlines())
-        lines.append(('', 'normal'))
+    answers = turn.get('answers', [])
+    for text in answers or [placeholder]:
+        rows.extend(render_markdown(text, width) if answers else [[(text, 'normal')]])
+        rows.append([])
+    return rows
+
+
+def conversation_lines(turn, width=40):
+    """兼容接口：返回去除 Markdown 标记后的 (文本, 样式) 行。"""
+    lines = []
+    for runs in conversation_runs(turn, width):
+        styles = {style for text, style in runs if text}
+        lines.append((''.join(text for text, _ in runs), styles.pop() if len(styles) == 1 else 'normal'))
     return lines
 
 
@@ -143,6 +242,7 @@ class ReviewUI:
         self.editor_scroll = 0
         self.sessions = []
         self.reader = None
+        self.agent = None
         self.report = None
         self.error = ''
         self.turn_index = 0
@@ -172,7 +272,8 @@ class ReviewUI:
 
     def open(self, path):
         self._reader_version += 1
-        self.reader = PagedRolloutReader(path)
+        self.reader = reader_for(path, self.binding.get('agent') if self.binding else None)
+        self.agent = 'claude' if isinstance(self.reader, ClaudeReader) else 'codex'
         self.history = {'has_more': False, 'loaded_turns': 0, 'page_turns': 50}
         self._older_step = None
         self._older_anchor = None
@@ -198,7 +299,6 @@ class ReviewUI:
             if result['key'] != self._source_key():
                 self.next_discovery = 0
             else:
-                self.next_discovery = 0 if self._rescan else now + 5
                 if result['error'] is not None:
                     self.binding_error = result['error'] or 'Source lookup failed'
                     if self.binding:
@@ -234,6 +334,8 @@ class ReviewUI:
                         self.open(self.sessions[0]['path'])
                     self.binding_error = ''
                 self.error = self.binding_error
+                interval = 1 if self.binding and self.reader is None else 5
+                self.next_discovery = 0 if self._rescan else now + interval
         key = self._source_key()
         if key is not None and now >= self.next_discovery:
             root = self.root
@@ -242,10 +344,10 @@ class ReviewUI:
                 operation = lambda: self._locator.binding(context, root, force)
             else:
                 project = self.project
-                operation = lambda: discover_sessions(root, project)
+                operation = lambda: discover_project_sessions(root, project)
             if self._source_task.start(key, operation):
                 self._rescan = False
-                self.next_discovery = now + 5
+                self.next_discovery = now + (1 if self.binding and self.reader is None else 5)
                 if self.report is None and not self.binding_error:
                     self.binding_error = 'Locating session...'
                     self.error = self.binding_error
@@ -409,15 +511,31 @@ class ReviewUI:
             except curses.error:
                 pass
 
+        colors = curses.has_colors()
+
+        def put_runs(y, x, runs, limit):
+            used = 0
+            for text, style in runs:
+                remaining = limit - used
+                if remaining <= 0:
+                    break
+                clipped = clip_text(text, remaining)
+                if clipped:
+                    put(y, x + used, clipped, run_attr(style, colors), remaining)
+                    used += sum(cell_width(char) for char in clipped)
+
         if height < 12 or width < 72:
             put(0, 0, 'Resize to at least 72 columns x 12 rows; q to quit')
             screen.refresh()
             return
-        put(0, 1, 'CODEX TURN REVIEW', curses.A_BOLD)
+        agent = self.agent or (self.binding.get('agent') if self.binding else None)
+        claude = agent == 'claude'
+        put(0, 1, 'CLAUDE TURN REVIEW' if claude else 'CODEX TURN REVIEW', curses.A_BOLD)
         session = self.report['session']['id'] if self.report else self.bound_session_id or 'Waiting for session'
         put(1, 1, f"Session {session} · {'Following latest' if self.follow else 'Browsing history'}")
         if self.binding:
-            put(0, 22, f"Codex source {self.binding.get('pane_id') or 'Waiting for source pane'}")
+            source = 'Claude source' if self.binding.get('agent') == 'claude' else 'Codex source'
+            put(0, 22, f"{source} {self.binding.get('pane_id') or 'Waiting for source pane'}")
         put(2, 1, str(self.reader.source) if self.reader else f'Project {self.project}')
         footer = 'Tab:panel e:edit d:info w:wrap ↑↓:move s:list f:follow r:reload q:quit'
         if self.binding:
@@ -495,15 +613,20 @@ class ReviewUI:
         if conversation:
             current = self.turn()
             view_width = width - left - 2
-            layout_key = ('conversation', current, view_width, self.wrap)
+            layout_key = ('conversation', current, view_width, self.wrap, self.horizontal)
             if layout_key != self._layout_key:
-                raw = conversation_lines(current, view_width)
-                self._layout = wrap_diff_lines(raw, view_width) if self.wrap else raw
+                lines = []
+                for runs in conversation_runs(current, view_width):
+                    if self.wrap:
+                        lines.extend(wrap_runs(runs, view_width))
+                    else:
+                        lines.append(scroll_runs(runs, self.horizontal))
+                self._layout = lines
                 self._layout_key = layout_key
             lines = self._layout
             self.scroll = min(self.scroll, max(0, len(lines) - rows))
-            for y, (line, kind) in enumerate(lines[self.scroll:self.scroll + rows], 5):
-                put(y, left + 1, line if self.wrap else line[self.horizontal:], curses.A_BOLD if kind == 'heading' else 0)
+            for y, runs in enumerate(lines[self.scroll:self.scroll + rows], 5):
+                put_runs(y, left + 1, runs, view_width)
             screen.refresh()
             return
         if question_rows:
@@ -536,7 +659,7 @@ class ReviewUI:
         self.scroll = min(self.scroll, max(0, len(lines) - file_rows))
         for row, (line, kind) in enumerate(lines[self.scroll:self.scroll + file_rows], file_heading + 1):
             color = {'add': 1, 'delete': 2, 'heading': 3}.get(kind, 0)
-            attr = curses.color_pair(color) if curses.has_colors() else 0
+            attr = curses.color_pair(color) if colors else 0
             put(row, starts[2] + 1, line if self.wrap else line[self.horizontal:], attr)
         screen.refresh()
 
@@ -626,6 +749,7 @@ class ReviewUI:
             curses.init_pair(1, curses.COLOR_GREEN, -1)
             curses.init_pair(2, curses.COLOR_RED, -1)
             curses.init_pair(3, curses.COLOR_CYAN, -1)
+            curses.init_pair(4, curses.COLOR_YELLOW, -1)
         screen.timeout(200)
         try:
             while True:

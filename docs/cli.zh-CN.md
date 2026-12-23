@@ -10,6 +10,12 @@
 python3 -m herdr_turn_review examples/demo-rollout.jsonl
 ```
 
+日志格式按文件自动识别，Claude Code 日志的用法相同：
+
+```sh
+python3 -m herdr_turn_review examples/demo-claude.jsonl
+```
+
 读取真实会话，输出轮次及代码差异：
 
 ```sh
@@ -21,9 +27,9 @@ python3 -m herdr_turn_review /path/to/rollout.jsonl --format json
 
 `--summary` 在文本模式下隐藏输入和代码，仅显示轮次、状态及文件操作。JSON 输出保留完整解析结果，包括诊断；不要将真实会话输出当作脱敏数据。
 
-解析器仅接受结构化 `FileChange`，按轮次保留文件操作顺序，使用事件 ID 去重。展示的是每轮内的操作差异，不合并为轮次前后净差异。失败或状态不明的操作进入诊断，无法确定归属的记录进入 `unassigned`。没有结构化事件的旧记录暂不支持自动恢复；可使用检查工具确认格式。
+解析器仅接受结构化 `FileChange`（Claude Code 日志则取 Edit、MultiEdit 和 Write 的结构化结果），按轮次保留文件操作顺序，使用事件 ID 去重。展示的是每轮内的操作差异，不合并为轮次前后净差异。失败或状态不明的操作进入诊断，无法确定归属的记录进入 `unassigned`。没有结构化事件的旧记录暂不支持自动恢复；可使用检查工具确认格式。
 
-Python 中可调用 `from herdr_turn_review import parse_rollout`，返回 session、turns、unassigned 和 diagnostics。该函数和 CLI 保留完整导出行为；交互界面使用 PagedRolloutReader 分页。整个过程只读取指定日志，不读取或修改项目文件。
+Python 中 `from herdr_turn_review import parse_session` 会自动识别日志格式并返回相同结构的结果；`parse_rollout` 和 `parse_claude` 分别只读取一种格式。也可调用 `from herdr_turn_review import parse_rollout`，返回 session、turns、unassigned 和 diagnostics。该函数和 CLI 保留完整导出行为；交互界面使用 PagedRolloutReader 分页。整个过程只读取指定日志，不读取或修改项目文件。
 
 持续查看追加记录：
 

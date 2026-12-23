@@ -119,20 +119,29 @@ class TerminalLocator:
             raise ValueError('Cannot read source terminal: ' + result['error'])
         return plain_terminal_text(result['output'])
 
-    def recover(self, binary, pane_id, project, root, force=False, screen=None):
+    def recover(self, binary, pane_id, project, root, force=False, screen=None, agent='codex'):
         if screen is None:
             screen = self.read_screen(binary, pane_id)
-        identifier = visible_session_id(screen)
+        # Claude Code 的状态栏默认不显示会话 ID，提问也不使用 Codex 的 › 格式。
+        identifier = None
+        questions_of = visible_questions
+        if agent != 'claude':
+            identifier = visible_session_id(screen)
         if identifier:
             return {'session_id': identifier, 'path': None, 'root': Path(root)}
         if not project:
             raise ValueError('Source terminal has no project directory for log matching')
-        questions = visible_questions(screen)
+        sessions = discover_sessions(root, project)
+        questions_of, tail_questions = visible_questions, recent_questions
+        if agent == 'claude':
+            from .claude import claude_sessions, recent_questions as claude_recent, visible_questions as claude_visible
+            sessions, questions_of, tail_questions = claude_sessions(root, project), claude_visible, claude_recent
+        questions = questions_of(screen)
         if not questions:
             raise ValueError('Source terminal has no sufficiently long, fully visible question for unique log matching')
         candidates = []
         live = set()
-        for session in discover_sessions(root, project):
+        for session in sessions:
             path = session['path'].resolve()
             live.add(path)
             try:
@@ -140,7 +149,7 @@ class TerminalLocator:
                 signature = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
                 cached = self.cache.get(path)
                 if force or cached is None or cached[0] != signature:
-                    cached = (signature, recent_questions(path))
+                    cached = (signature, tail_questions(path))
                     self.cache[path] = cached
                 identifier, logged = cached[1]
                 if isinstance(identifier, str) and identifier and all(q in logged for q in questions):

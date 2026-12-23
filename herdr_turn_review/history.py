@@ -60,21 +60,29 @@ def is_turn_start(record):
             and item.get('type') == 'EnteredReviewMode')
 
 
-def page_start(stream, end, count):
+def codex_turn_id(record):
+    payload = record.get('payload') if isinstance(record, dict) else None
+    value = payload.get('turn_id') if isinstance(payload, dict) else None
+    return value if isinstance(value, str) and value else None
+
+
+def page_start(stream, end, count, turn_start=None, turn_id=None):
     seen = set()
+    turn_start = turn_start or is_turn_start
+    turn_id = turn_id or codex_turn_id
     oldest = None
     for start, line_end, raw in reverse_lines(stream, end):
         try:
             record = json.loads(raw)
             kind = record.get('type')
             payload = record.get('payload', {})
-            identifier = payload.get('turn_id')
+            identifier = turn_id(record)
         except (ValueError, AttributeError, UnicodeDecodeError):
             continue
-        if not isinstance(identifier, str) or not identifier:
+        if not identifier:
             continue
         # 轮次的迟到完成、回答或文件事件不代表新的一轮。
-        if not is_turn_start(record):
+        if not turn_start(record):
             continue
         if identifier not in seen:
             seen.add(identifier)
@@ -87,6 +95,10 @@ def page_start(stream, end, count):
 
 
 class PagedRolloutReader(RolloutReader):
+    # 轮次入口由日志格式决定；分页边界与延迟记录共用同一判定。
+    turn_start = staticmethod(is_turn_start)
+    turn_id = staticmethod(codex_turn_id)
+
     def __init__(self, source, initial_turns=100, page_turns=50):
         if initial_turns < 1 or page_turns < 1:
             raise ValueError('Page turn counts must be greater than zero')
@@ -104,7 +116,7 @@ class PagedRolloutReader(RolloutReader):
 
     def _prepare(self, stream, info):
         end = complete_end(stream, info.st_size)
-        self.history_start = page_start(stream, end, self.initial_turns)
+        self.history_start = page_start(stream, end, self.initial_turns, self.turn_start, self.turn_id)
         self.offset = self.history_start
         if self.history_start:
             stream.seek(0)
@@ -129,7 +141,7 @@ class PagedRolloutReader(RolloutReader):
         payload = record.get('payload') if isinstance(record, dict) else None
         owner = payload.get('turn_id') if isinstance(payload, dict) else None
         owner = owner if isinstance(owner, str) and owner else None
-        if owner and is_turn_start(record):
+        if owner and self.turn_start(record):
             self._anchored.add(owner)
         if (windowed and owner and owner not in parser.turns and owner not in self._anchored
                 and record.get('type') == 'event_msg'):
@@ -222,8 +234,8 @@ class PagedRolloutReader(RolloutReader):
             info = os.fstat(stream.fileno())
             if (info.st_dev, info.st_ino) != self.identity or info.st_size < self.offset:
                 return self.poll()
-            start = page_start(stream, self.history_start, self.page_turns)
-            older = RolloutParser(self.source)
+            start = page_start(stream, self.history_start, self.page_turns, self.turn_start, self.turn_id)
+            older = self.parser_class(self.source)
             older.report['session'] = dict(self.parser.report['session'])
             stream.seek(start)
             while stream.tell() < self.history_start:

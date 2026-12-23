@@ -25,7 +25,7 @@ def describe_screen(text):
         rows.append({'row': index + 1, 'columns': len(line), 'shape': shape[:300],
                      'ids': re.findall(UUID, line[:1000])})
     return {'line_count': len(lines), 'characters': len(text), 'had_ansi': '\x1b' in text,
-            'looks_like_turn_review': 'CODEX TURN REVIEW' in text,
+            'looks_like_turn_review': 'TURN REVIEW' in text,
             'prompt_rows': [i + 1 for i, line in enumerate(lines) if re.match(r'^\s*›(?:\s|$)', line)],
             'bottom_rows': rows}
 

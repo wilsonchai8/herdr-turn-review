@@ -10,6 +10,12 @@ View a synthetic example with two turns:
 python3 -m herdr_turn_review examples/demo-rollout.jsonl
 ```
 
+The log format is detected from the file, so Claude Code logs work the same way:
+
+```sh
+python3 -m herdr_turn_review examples/demo-claude.jsonl
+```
+
 Read a real session and export its turns and code diffs:
 
 ```sh
@@ -21,9 +27,9 @@ python3 -m herdr_turn_review /path/to/rollout.jsonl --format json
 
 In text mode, `--summary` hides user input and code, showing only turns, status, and file operations. JSON output retains the complete parsed result, including diagnostics. Output from a real session is not anonymized.
 
-The parser accepts only structured `FileChange` records. It preserves operation order within each turn and deduplicates by event ID. Diffs describe individual operations, not the net change between the start and end of a turn. Failed operations and operations with unknown status are recorded in diagnostics; records that cannot be assigned to a turn go into `unassigned`. Older logs without structured events cannot currently be recovered automatically. Use the inspection tool to check their format.
+The parser accepts only structured `FileChange` records; for Claude Code logs it uses the structured results of `Edit`, `MultiEdit`, and `Write` instead. It preserves operation order within each turn and deduplicates by event ID. Diffs describe individual operations, not the net change between the start and end of a turn. Failed operations and operations with unknown status are recorded in diagnostics; records that cannot be assigned to a turn go into `unassigned`. Older logs without structured events cannot currently be recovered automatically. Use the inspection tool to check their format.
 
-In Python, `from herdr_turn_review import parse_rollout` provides a function returning `session`, `turns`, `unassigned`, and `diagnostics`. This function and the CLI export the full history; the interactive interface uses `PagedRolloutReader`. Parsing reads only the specified log, without reading or modifying project files.
+In Python, `from herdr_turn_review import parse_session` detects the log format and returns the same result; `parse_rollout` and `parse_claude` read a single format. `from herdr_turn_review import parse_rollout` also provides a function returning `session`, `turns`, `unassigned`, and `diagnostics`. This function and the CLI export the full history; the interactive interface uses `PagedRolloutReader`. Parsing reads only the specified log, without reading or modifying project files.
 
 Watch appended records:
 

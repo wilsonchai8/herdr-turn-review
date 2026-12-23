@@ -5,8 +5,7 @@ from pathlib import Path
 import sys
 import time
 
-from .parser import parse_rollout
-from .reader import RolloutReader
+from .claude import parse_session, reader_for
 
 
 def render_text(report, summary=False, previous=None):
@@ -23,13 +22,14 @@ def render_text(report, summary=False, previous=None):
             for text in t['inputs'][len(old['inputs']) if old else 0:]:
                 print(f'输入: {text}')
         if not t['events'] and old is None:
-            print('  无已确认的 Codex 文件修改')
+            print('  无已确认的文件修改')
         if not t['events'] and not summary:
             for answer in t.get('answers', [])[len(old.get('answers', [])) if old else 0:]:
                 print(f'AI 回答: {answer}')
         for event in t['events'][len(old['events']) if old else 0:]:
             for op in event['operations']:
-                print(f"  {op['type']} {op['resolved_path'] or op['path']} (记录行 {event['line']})")
+                location = f" (记录行 {event['line']})" if event['line'] is not None else ''
+                print(f"  {op['type']} {op['resolved_path'] or op['path']}{location}")
                 if op['move_path']:
                     print(f"    移动到 {op['resolved_move_path'] or op['move_path']}")
                 if not summary:
@@ -46,7 +46,7 @@ def select_turn(report, identifier):
 
 
 def watch(args):
-    reader = RolloutReader(args.source)
+    reader = reader_for(args.source, paged=False)
     previous = None
     missing = False
     try:
@@ -95,7 +95,7 @@ def main():
         watch(args)
         return
     try:
-        report = parse_rollout(args.source)
+        report = parse_session(args.source)
     except OSError as error:
         parser.error(str(error))
     select_turn(report, args.turn)

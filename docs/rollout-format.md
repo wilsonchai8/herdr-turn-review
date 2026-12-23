@@ -145,3 +145,40 @@ Results add `history` (`has_more`, `loaded_turns`, `start_offset`, `page_turns`)
 Initial lookup scans backward only as far as needed. Unrequested older records are not decoded in advance, and there is no separate full-session counting phase. Metadata and boundary lookup can cause some extra reads, and very large individual turns require more bytes. Full exports keep their existing behavior.
 
 Background read results use an incrementing reader revision, not Python object identity alone, to prevent address reuse from applying old results to a new source. Merging a page preserves the selected turn by ID. Full CLI exports are unaffected by pagination.
+
+## Claude Code Session Records
+
+Checked on 2026-12-21 against local Claude Code 2.1.353 logs and against Write and Edit results recorded on that version. This describes observed behavior, not a stable protocol.
+
+Each line is a JSON object with `type`, `uuid`, `parentUuid`, `sessionId`, `cwd`, `version`, and `isSidechain`. There is no session header record; the session ID and working directory are read from the first records that carry them. Non-message record types such as `mode`, `file-history-snapshot`, `attachment`, and `progress` are ignored.
+
+| type | Role |
+| --- | --- |
+| user | A user prompt starts a turn. Tool results are `tool_result` blocks inside `user` records and do not start a turn. |
+| assistant | `message.content` holds thinking, text, and `tool_use` blocks, normally one block per record. |
+
+A real prompt has `isMeta` and `isSidechain` unset or false and contains no `tool_result` block. Slash commands and local command output are also stored as `user` records, with text that starts with tags such as `<command-name>` or `<local-command-stdout>`; they are not turns. The turn ID is the `uuid` of the prompt record.
+
+An assistant message without a `tool_use` block is the final response of its turn. The blocks of one message share `message.id` and are written as separate records, so text that precedes a tool call in the same message is not treated as the final response.
+
+File changes are taken from the `toolUseResult` of a `tool_result` for `Edit`, `MultiEdit`, or `Write`:
+
+```json
+{
+  "type": "user",
+  "toolUseResult": {
+    "filePath": "/example/main.py",
+    "originalFile": "old\n",
+    "structuredPatch": [
+      {"oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-old", "+new"]}
+    ],
+    "userModified": false,
+    "replaceAll": false
+  },
+  "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "call-example", "content": "updated"}]}
+}
+```
+
+A new file is a `Write` result with `type = create` and the full `content`. Overwriting an existing file has `type = update` and carries a patch like `Edit`. A tool call is matched to its result by `tool_use_id`. Results with `is_error`, with an interruption marker, or without a usable patch are reported as diagnostics and are not shown. When `structuredPatch` is absent, the difference is computed from `originalFile` and the recorded new text. Operations are deduplicated by tool call ID within a turn.
+
+`Bash` commands, including `apply_patch`, are not parsed. Subagent records (`isSidechain`) never start a turn.

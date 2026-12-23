@@ -9,6 +9,8 @@ from .parser import RolloutParser
 class RolloutReader:
     """一个实例对应一个日志文件；poll 返回独立快照，调用者可安全筛选。"""
 
+    parser_class = RolloutParser
+
     def __init__(self, source):
         self.source = Path(source)
         self.identity = None
@@ -16,7 +18,7 @@ class RolloutReader:
         self._reset()
 
     def _reset(self):
-        self.parser = RolloutParser(self.source)
+        self.parser = self.parser_class(self.source)
         self.offset = 0
         self.line_number = 0
         self.pending = bytearray()

@@ -2,18 +2,18 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Review the code changes made by Codex CLI in each conversation turn inside herdr, without Git. Turns without code changes show the user question and final AI response.
+Review the code changes made by Codex CLI or Claude Code in each conversation turn inside herdr, without Git. Turns without code changes show the user question and final AI response.
 
-Currently supports **Codex CLI only**. The plugin interface is in English; user questions, AI responses, and code retain their original language.
+Supports **Codex CLI and Claude Code**. The plugin interface is in English; user questions, AI responses, and code retain their original language.
 
-The plugin reads Codex session JSONL files and displays only Codex file-change records. Changes made through shell commands or other programs are out of scope. It opens in an overlay and automatically identifies the current Codex session, without requiring a log path or session ID.
+The plugin reads Codex and Claude Code session JSONL files and displays only the file changes recorded in them (Codex `FileChange`; Claude Code `Edit`, `MultiEdit`, and `Write`). Changes made through shell commands or other programs are out of scope. It opens in an overlay and automatically identifies the current Codex or Claude Code session, without requiring a log path or session ID.
 
 ## Requirements
 
 - Linux.
 - Python 3.11+ with `curses`; no third-party Python dependencies.
 - [herdr](https://github.com/herdrdev/herdr) 0.9.0 or later, installed and running.
-- Codex CLI running in a herdr terminal, with readable local session logs.
+- Codex CLI or Claude Code running in a herdr terminal, with readable local session logs.
 
 ## Installation
 
@@ -71,6 +71,8 @@ If `[tui]` already exists, edit that section instead of adding a duplicate. If `
 
 You can assign a shortcut to this action in herdr. The plugin does not preset or overwrite shortcuts. Normal use requires neither manual splits nor JSONL paths.
 
+**Claude Code**: the Session ID configuration above applies to Codex only and is not needed. The plugin identifies the session from Claude Code's own process registry (`~/.claude/sessions`, or `$CLAUDE_CONFIG_DIR/sessions`), so focus the Claude Code terminal and open the same action.
+
 ### Install from Source or a Release Archive (Alternative)
 
 Click **Code → Download ZIP** on this repository and extract it into a directory you plan to keep. Alternatively, verify and extract a release archive using the [release instructions](docs/release.md#build-and-install).
@@ -107,7 +109,7 @@ The overlay initially loads the latest **100 turns**. In the left turn list, mov
 | `r` | Refresh session lookup and logs |
 | `q` | Close the overlay |
 
-For turns with code changes, the user question spans the file list and code diff columns above both. It updates when you select a turn and wraps automatically. Long questions are truncated with an ellipsis when necessary to leave room for files and diffs. Code changes appear in operation order within the turn. Turns without code changes show `Question` and `AI Response`. Diffs represent individual operations, not the net change between the start and end of a turn.
+For turns with code changes, the user question spans the file list and code diff columns above both. It updates when you select a turn and wraps automatically. Long questions are truncated with an ellipsis when necessary to leave room for files and diffs. Code changes appear in operation order within the turn. Turns without code changes show `Question` and `AI Response`; the AI response is rendered as Markdown (headings, lists, code blocks and inline code, emphasis, links, quotes, tables), while the question is shown verbatim. Diffs represent individual operations, not the net change between the start and end of a turn.
 
 ## Configure an External Editor
 
@@ -146,6 +148,8 @@ Run from the project root in a terminal, then press `q` to quit:
 ```sh
 ./bin/herdr-turn-review examples/demo-rollout.jsonl
 ```
+
+A Claude Code example is available as `examples/demo-claude.jsonl`.
 
 ## Documentation
 

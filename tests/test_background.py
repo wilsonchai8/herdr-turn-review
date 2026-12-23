@@ -68,7 +68,10 @@ class BackgroundTest(unittest.TestCase):
 
         ui = ReviewUI()
         try:
-            with patch('herdr_turn_review.tui.discover_sessions', side_effect=slow):
+            # 独立浏览会同时扫描 Claude Code 日志目录；测试不读取本机真实会话。
+            with tempfile.TemporaryDirectory() as folder, \
+                    patch.dict('os.environ', {'CLAUDE_CONFIG_DIR': folder}), \
+                    patch('herdr_turn_review.tui.discover_sessions', side_effect=slow):
                 ui.refresh(1)
                 self.assertTrue(entered.wait(1))
                 self.assertIsNone(ui.reader)
