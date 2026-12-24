@@ -71,7 +71,7 @@ If `[tui]` already exists, edit that section instead of adding a duplicate. If `
 
 You can assign a shortcut to this action in herdr. The plugin does not preset or overwrite shortcuts. Normal use requires neither manual splits nor JSONL paths.
 
-**Claude Code**: the Session ID configuration above applies to Codex only and is not needed. The plugin identifies the session from Claude Code's own process registry (`~/.claude/sessions`, or `$CLAUDE_CONFIG_DIR/sessions`), so focus the Claude Code terminal and open the same action.
+**Claude Code**: the Session ID configuration above applies to Codex only and is not needed. The plugin identifies the session from the questions and replies visible in the Claude Code terminal, and falls back to Claude Code's process registry (`~/.claude/sessions`, or `$CLAUDE_CONFIG_DIR/sessions`) when the terminal shows no matchable text. Focus the Claude Code terminal and open the same action.
 
 ### Install from Source or a Release Archive (Alternative)
 

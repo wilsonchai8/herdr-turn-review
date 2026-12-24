@@ -63,12 +63,13 @@ When source lookup raises an exception, the background task forwards the current
 Claude Code sources follow the same read-only flow. Nothing is installed and no configuration is changed.
 
 - herdr reports `agent = claude` for the source pane. Logs live under `$CLAUDE_CONFIG_DIR/projects` (default `~/.claude/projects`) as `<session ID>.jsonl`. A log is accepted only when the first record carrying `sessionId` matches the ID. Multiple matches are never guessed.
-- Session identification, in order: the native ID when herdr's Claude Code integration provides one; otherwise the process registry; otherwise visible questions on the source terminal.
-- Process registry: read `sessions/<PID>.json` for the pane's foreground process, or for its live descendants when the foreground process has no entry. An interactive entry may name a parked background session (`parkedJobId`); that session is the one shown in the terminal. A unique result is required.
+- Session identification, in order: the native ID when herdr's Claude Code integration provides one; otherwise the text visible on the source terminal; otherwise the process registry.
+- Terminal text: a read-only snapshot of the visible pane. Submitted questions (`❯`) must all appear, and at least one reply paragraph (`●`) must appear, in the last 100 turns of exactly one log for the same project. Text typed in the input box is ignored. Once a pane has been identified this way, that session is kept while the pane shows no matchable text, such as tool output only.
+- Process registry: read `sessions/<PID>.json` for the pane's foreground process, or for its live descendants when the foreground process has no entry. A unique result is required. The registered session is not always the one shown in the pane; for example, the entry can name a session that was just created and has no conversation yet.
 - A turn starts at each user prompt. Slash commands, local command output, task notifications, and meta messages are not turns. The final response is the text of an assistant message that makes no tool calls.
 - File changes come only from successful `Edit`, `MultiEdit`, and `Write` tool results, using the `structuredPatch` recorded in the log. A new file is shown as an add. Changes made through `Bash`, including `apply_patch`, are out of scope.
 - Records before the first loaded prompt belong to a turn that is not loaded yet. They are kept by position and merged when that turn's history loads.
-- Verified against Claude Code 2.1.353 on Linux. Terminal question matching for Claude Code has unit tests but has not been confirmed against a live terminal screen.
+- Verified against Claude Code 2.1.353 on Linux, including the live terminal format: `❯` questions, `●` replies, and an input box between two rules. A pane that shows only tool output cannot be identified from its content until a question or reply is visible; the status line then says so.
 
 ## Interface Controls
 

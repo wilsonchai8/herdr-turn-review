@@ -133,12 +133,17 @@ class TerminalLocator:
             raise ValueError('Source terminal has no project directory for log matching')
         sessions = discover_sessions(root, project)
         questions_of, tail_questions = visible_questions, recent_questions
+        notes, notes_of = [], None
         if agent == 'claude':
-            from .claude import claude_sessions, recent_questions as claude_recent, visible_questions as claude_visible
+            from .claude import claude_sessions, recent_questions as claude_recent, visible_questions as claude_visible, \
+                visible_notes as claude_notes
             sessions, questions_of, tail_questions = claude_sessions(root, project), claude_visible, claude_recent
+            notes_of = claude_notes
         questions = questions_of(screen)
-        if not questions:
-            raise ValueError('Source terminal has no sufficiently long, fully visible question for unique log matching')
+        notes = notes_of(screen) if notes_of else []
+        if not questions and not notes:
+            raise ValueError('Source terminal has no sufficiently long, fully visible question '
+                             + ('or reply text ' if notes_of else '') + 'for unique log matching')
         candidates = []
         live = set()
         for session in sessions:
@@ -151,13 +156,21 @@ class TerminalLocator:
                 if force or cached is None or cached[0] != signature:
                     cached = (signature, tail_questions(path))
                     self.cache[path] = cached
-                identifier, logged = cached[1]
-                if isinstance(identifier, str) and identifier and all(q in logged for q in questions):
+                entry = cached[1]
+                if notes_of:
+                    # 提问必须全部出现；正文段落至少出现一个，避免未写入日志的段落或工具行造成漏配。
+                    identifier, logged, written = entry
+                    matched = all(q in logged for q in questions) and (not notes or any(n in written for n in notes))
+                else:
+                    identifier, logged = entry
+                    matched = all(q in logged for q in questions)
+                if isinstance(identifier, str) and identifier and matched:
                     candidates.append({'session_id': identifier, 'path': path, 'root': None})
             except (OSError, ValueError, AttributeError, UnicodeDecodeError):
                 continue
         self.cache = {path: entry for path, entry in self.cache.items() if path in live}
         if len(candidates) != 1:
             raise ValueError('Terminal questions match multiple logs; cannot identify a unique session' if candidates else
-                             'Source terminal questions have not matched the latest 100 turns of a log')
+                             ('Source terminal text has not matched' if notes_of else
+                              'Source terminal questions have not matched') + ' the latest 100 turns of a log')
         return candidates[0]

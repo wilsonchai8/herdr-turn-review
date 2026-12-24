@@ -113,6 +113,7 @@ class RolloutLocator:
     def __init__(self, diagnostic_path=None):
         from .terminal_binding import TerminalLocator
         self.cache = OrderedDict()
+        self.confirmed = OrderedDict()
         self.terminal_locator = TerminalLocator()
         self.diagnostic_path = diagnostic_path
 
@@ -168,6 +169,8 @@ class RolloutLocator:
                      sessions_root=str(root), sessions_root_exists=Path(root).is_dir())
         identifier = current['session_id']
         recovered = None
+        source = None
+        pane_key = current.get('terminal_id') or current['pane_id']
         if not identifier:
             from .terminal_binding import visible_session_id
             screen = None
@@ -185,10 +188,34 @@ class RolloutLocator:
                 try:
                     identifier = visible_session_id(screen)
                 except ValueError as error:
-                    return {'binding': current, 'path': None, 'error': str(error)}
+                    if agent != 'claude':
+                        return {'binding': current, 'path': None, 'error': str(error)}
+                    trace['terminal_error'] = str(error)
+            if not identifier and agent == 'claude':
+                # Claude Code 的状态栏不显示会话 ID，进程登记的会话也不一定是分屏正在显示的会话，
+                # 例如登记的是刚创建、尚无对话的会话。优先按屏幕上可见的提问确定；
+                # 提问不可见时沿用本分屏上次确认的会话，不改为登记项中的其他会话。
+                if screen is not None:
+                    trace['stage'] = 'terminal_question_match'
+                    from .claude import visible_notes, visible_questions
+                    trace['visible_questions'] = len(visible_questions(screen))
+                    trace['visible_notes'] = len(visible_notes(screen))
+                    try:
+                        recovered = self.terminal_locator.recover(context['binary'], current['pane_id'],
+                                                                  current['cwd'], root, force, screen=screen,
+                                                                  agent=agent)
+                    except ValueError as error:
+                        trace['terminal_error'] = str(error)
+                if recovered is not None:
+                    identifier, source = recovered['session_id'], 'terminal_question'
+                    self.confirmed[pane_key] = identifier
+                    while len(self.confirmed) > 16:
+                        self.confirmed.popitem(last=False)
+                elif self.confirmed.get(pane_key):
+                    identifier, source = self.confirmed[pane_key], 'last_terminal_match'
             if identifier:
                 current['session_id'] = identifier
-                current['session_source'] = 'terminal_statusline'
+                current['session_source'] = source or 'terminal_statusline'
         if not identifier:
             trace['stage'] = 'process_lookup'
             from .process_binding import recover_session
@@ -221,4 +248,9 @@ class RolloutLocator:
                 path = self.resolve(identifier, root, force, agent)
             return {'binding': current, 'path': path, 'error': ''}
         except (ValueError, OSError) as error:
-            return {'binding': current, 'path': None, 'error': str(error)}
+            message = str(error)
+            if agent == 'claude' and current.get('session_source') == 'source_process':
+                # 登记的会话可能并不是分屏正在显示的会话，其日志未必会写入。
+                message += ('; the pane may be showing a different Claude Code session than the one registered for its '
+                            'process. Show a question or reply on the source pane, then press r to refresh')
+            return {'binding': current, 'path': None, 'error': message}

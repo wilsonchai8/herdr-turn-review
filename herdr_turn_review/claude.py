@@ -395,9 +395,13 @@ def claude_sessions(root, project):
 
 
 def recent_questions(path):
-    """定位尾部 100 轮，仅提取用户提问。"""
+    """定位尾部 100 轮，提取用户提问和 assistant 正文，返回 (会话 ID, 提问集合, 正文拼接)。
+
+    提问被滚出画面后，画面中的 assistant 正文段落仍可用来确认来源会话。
+    """
     from .terminal_binding import normalized
     questions = set()
+    notes = []
     with path.open('rb') as stream:
         identifier, _ = claude_header(path)
         stream.seek(0, 2)
@@ -412,29 +416,85 @@ def recent_questions(path):
             text = prompt_text(record)
             if text:
                 questions.add(normalized(text))
-    return identifier, questions
+            message = record.get('message') if isinstance(record, dict) and not record.get('isSidechain') else None
+            content = message.get('content') if isinstance(message, dict) else None
+            if record.get('type') == 'assistant' and isinstance(content, list):
+                notes.extend(normalized(block['text']) for block in content
+                             if isinstance(block, dict) and block.get('type') == 'text' and isinstance(block.get('text'), str))
+    return identifier, questions, '\x00'.join(notes)
+
+
+def visible_notes(text):
+    """画面中 assistant 正文的段落首行；工具调用行、结果行、状态行和过短文本不作为依据。"""
+    from .terminal_binding import normalized, plain_terminal_text
+    notes = []
+    for line in plain_terminal_text(text).splitlines():
+        match = re.match(r'^\s*[●⏺]\s+(.+?)\s*$', line)
+        if not match:
+            continue
+        value = match.group(1)
+        # 工具调用显示为“名称(参数)”，例如 Read(file)。
+        if re.match(r'^[\w.-]+\(', value) or '…' in value or '...' in value or len(normalized(value)) < 24:
+            continue
+        notes.append(normalized(value))
+    return notes[:8]
+
+
+RULE = re.compile(r'^\s*─{10,}(?:\s*[\w ·|:-]{1,40}\s*─{10,})?\s*$')
+REPLY = ('⏺', '●', '○', '◦', '⎿')
 
 
 def visible_questions(text):
-    """已提交的提问显示为“> 提问”，其后已有回复或工具行；底部输入框和未提交内容不作依据。"""
+    """已提交的提问显示为“❯ 提问”（早期画面为“> 提问”）；底部输入框和未提交内容不作依据。
+
+    输入框位于两条横线之间。无法确认输入框时，最后一条提问之后必须已出现回复或工具行。
+    """
     from .terminal_binding import normalized, plain_terminal_text
     lines = plain_terminal_text(text).splitlines()
     questions = []
-    for index, line in enumerate(lines):
-        match = re.match(r'^ {0,2}> (.+)$', line)
+    prompts = [index for index, line in enumerate(lines) if re.match(r'^ {0,2}(?:❯|>)\s+\S', line)]
+    if not prompts:
+        return questions
+    last = prompts[-1]
+    # 输入框的 ❯ 紧邻横线的上方或下方；输入框及其下方内容不属于已提交的对话。
+    limit = len(lines)
+    for rule in reversed([i for i, line in enumerate(lines) if RULE.match(line)]):
+        above = next((i for i in range(max(0, rule - 3), rule) if re.match(r'^\s*❯', lines[i])), None)
+        below = next((i for i in range(rule + 1, min(len(lines), rule + 4)) if re.match(r'^\s*❯', lines[i])), None)
+        if below is not None:
+            limit = rule
+            break
+        if above is not None:
+            limit = above
+            break
+    boxed = limit < len(lines)
+    for index in prompts:
+        line = lines[index]
+        if index >= limit:
+            break
+        match = re.match(r'^ {0,2}(?:❯|>)\s+(.+)$', line)
         if not match:
             continue
-        parts = [match.group(1)]
-        boundary = index + 1
-        for continuation in lines[index + 1:]:
-            if not continuation.startswith('    '):
-                break
-            parts.append(continuation.strip())
-            boundary += 1
-        following = next((row.lstrip() for row in lines[boundary:] if row.strip()), '')
-        if not following.startswith(('⏺', '●', '⎿')):
-            continue
-        value = normalized('\n'.join(parts))
+        if line.lstrip().startswith('>'):
+            parts = [match.group(1)]
+            boundary = index + 1
+            for continuation in lines[index + 1:]:
+                if not continuation.startswith('    '):
+                    break
+                parts.append(continuation.strip())
+                boundary += 1
+            following = next((row.lstrip() for row in lines[boundary:] if row.strip()), '')
+            if not following.startswith(REPLY):
+                continue
+            text = '\n'.join(parts)
+        else:
+            # 当前画面中已提交的提问位于输入框上方；折行时首行仍是完整提问的开头。
+            following = next((row.lstrip() for row in lines[index + 1:limit] if row.strip()), '')
+            # 未能确认输入框位置时，最后一条提问之后必须已出现回复或工具行。
+            if not following or (not boxed and index == last and not following.startswith(REPLY)):
+                continue
+            text = match.group(1)
+        value = normalized(text)
         if len(value) >= 12 and '…' not in value and '...' not in value:
             questions.append(value)
     return questions

@@ -71,7 +71,7 @@ status_line = ["session-id"]
 
 可以在 herdr 中为该插件动作配置快捷键；插件不预设或覆盖快捷键。正常使用无需手动创建分屏，也无需输入 JSONL 路径。
 
-**Claude Code**：无需上面的 Session ID 配置，它只适用于 Codex。插件通过 Claude Code 自己的进程登记（`~/.claude/sessions`，或 `$CLAUDE_CONFIG_DIR/sessions`）识别会话，聚焦 Claude Code 终端后打开同一个动作即可。
+**Claude Code**：无需上面的 Session ID 配置，它只适用于 Codex。插件用 Claude Code 终端里可见的提问和回复确定会话；终端上没有可比对的文字时，退回 Claude Code 自己的进程登记（`~/.claude/sessions`，或 `$CLAUDE_CONFIG_DIR/sessions`）。聚焦 Claude Code 终端后打开同一个动作即可。
 
 ### 源码或发行包安装（备选）
 

@@ -12,7 +12,7 @@ from tests.test_tui import Screen
 from herdr_turn_review import PagedRolloutReader, parse_session
 from herdr_turn_review.binding import RolloutLocator, find_rollout
 from herdr_turn_review.claude import (ClaudeReader, claude_sessions, is_interrupt, is_prompt, log_agent,
-                                      parse_claude, reader_for, registry_session, visible_questions)
+                                      parse_claude, reader_for, registry_session, visible_notes, visible_questions)
 from herdr_turn_review.parser import parse_rollout
 from herdr_turn_review.process_binding import recover_session
 from herdr_turn_review.tui import ReviewUI, discover_project_sessions
@@ -361,6 +361,101 @@ class ClaudeBindingTest(unittest.TestCase):
         result = locator.terminal_locator.recover('herdr', 'claude-pane', PROJECT, self.home / 'projects',
                                                   screen=screen, agent='claude')
         self.assertEqual(result['session_id'], SESSION)
+
+    BOX = '─' * 20 + ' demo · claude ' + '─' * 20 + '\n❯ \n' + '─' * 53 + '\n  ⏵⏵ auto mode\n'
+
+    def screen(self, *rows):
+        return '\n'.join(rows) + '\n\n' + self.BOX
+
+    def binding(self, locator, screen, registry):
+        """registry 为 None 时，进程登记不得被使用。"""
+        calls = [claude_agents(native=False), {'ok': True, 'output': screen}]
+        registered = {'side_effect': AssertionError('process registration must not be used')}
+        if registry is not None:
+            registered = registry
+            calls.append({'ok': True, 'output': json.dumps({'result': {'process_info': {
+                'pane_id': 'claude-pane', 'foreground_processes': [{'pid': 274249}]}}})})
+        with patch('herdr_turn_review.host.call', side_effect=calls), \
+                patch('herdr_turn_review.claude.registry_session', **registered):
+            return locator.binding({'binary': 'herdr', 'pane_id': 'claude-pane'}, self.home / 'projects')
+
+    def distinguish_other(self):
+        """默认两份日志内容相同；让另一份日志的提问和正文都不同，才能唯一匹配。"""
+        other = rows()
+        for record in other:
+            message = record.get('message') or {}
+            if record.get('type') == 'user' and isinstance(message.get('content'), str) and record.get('uuid', '').startswith('t'):
+                message['content'] = 'A completely different question for ' + record['uuid']
+            if record.get('type') == 'assistant' and isinstance(message.get('content'), list):
+                for block in message['content']:
+                    if block.get('type') == 'text':
+                        block['text'] = 'A different explanation that belongs to the other session.'
+        self.other.write_text(''.join(json.dumps(record).replace(SESSION, 'other-session') + '\n' for record in other))
+
+    def test_visible_question_recognizes_current_terminal_format(self):
+        # 当前版本用“❯ 提问”和“● 回复”，输入框位于两条横线之间，上边框可带标签。
+        screen = self.screen('❯ Add a greeting module', '', '  Thought for 2s', '', '● Added greeting.py with one function.')
+        self.assertEqual(visible_questions(screen), ['Addagreetingmodule'])
+        # 输入框中尚未提交的内容不是提问；没有横线时，最后一条提问之后须已出现回复。
+        self.assertEqual(visible_questions('❯ Add a greeting module\n❯ \n'), [])
+        self.assertEqual(visible_questions('❯ Add a greeting module\n\n● Added greeting.py\n\n❯ \n'), ['Addagreetingmodule'])
+        self.assertEqual(visible_questions('❯ Add a greeting module\n\n' + self.BOX.replace('❯ \n', '❯ still typing a long draft\n')),
+                         ['Addagreetingmodule'])
+        self.assertEqual(visible_questions(screen.replace('Add a greeting module', 'Add greeting')), [])
+        # 早期画面的“> 提问”格式继续有效。
+        self.assertEqual(visible_questions('  > Add a greeting module\n  ⎿  Done\n\n❯ \n'), ['Addagreetingmodule'])
+
+    def test_reply_text_identifies_session_after_question_scrolled_off(self):
+        self.distinguish_other()
+        note = 'It defines greet(), which returns a greeting for the given name.'
+        screen = self.screen('● ' + note, '', '  ⎿  Read(10 lines)', '', '● Read(greeting.py)…')
+        self.assertEqual(visible_notes(screen), [note.replace(' ', '')])
+        result = RolloutLocator().terminal_locator.recover('herdr', 'claude-pane', PROJECT, self.home / 'projects',
+                                                           screen=screen, agent='claude')
+        self.assertEqual(result['session_id'], SESSION)
+        # 工具调用行和过短文本不能单独确定会话。
+        with self.assertRaisesRegex(ValueError, 'no sufficiently long'):
+            RolloutLocator().terminal_locator.recover('herdr', 'claude-pane', PROJECT, self.home / 'projects',
+                                                      screen=self.screen('● Read(greeting.py)…', '● Done.'), agent='claude')
+
+    def test_pane_content_identifies_session_before_process_registration(self):
+        self.distinguish_other()
+        registry = {'return_value': {'session_id': 'empty-session', 'path': None, 'root': self.home / 'projects'}}
+        result = self.binding(RolloutLocator(), self.screen('❯ Make the greeting configurable and run the tests', '',
+                                                            '● greet() now takes a name'), registry)
+        self.assertEqual((result['binding']['session_id'], result['binding']['session_source'], result['path']),
+                         (SESSION, 'terminal_question', self.source))
+        self.assertEqual(result['error'], '')
+        with patch('herdr_turn_review.claude.registry_session') as registered:
+            self.binding(RolloutLocator(), self.screen('❯ Make the greeting configurable and run the tests', '',
+                                                       '● greet() now takes a name'), None)
+        registered.assert_not_called()
+
+    def test_identified_session_is_kept_while_pane_content_cannot_be_matched(self):
+        self.distinguish_other()
+        locator = RolloutLocator()
+        first = self.binding(locator, self.screen('❯ Make the greeting configurable and run the tests', '',
+                                                  '● greet() now takes a name'), None)
+        self.assertEqual(first['binding']['session_id'], SESSION)
+        # 提问和正文滚出画面后，不改用进程登记中另有日志的其他会话。
+        later = self.binding(locator, self.screen('  ⎿  Ran 4 tests in 0.012s', '', '  OK'),
+                             {'return_value': {'session_id': 'other', 'path': None, 'root': self.home / 'projects'}})
+        self.assertEqual((later['binding']['session_id'], later['binding']['session_source'], later['path']),
+                         (SESSION, 'last_terminal_match', self.source))
+        # 画面中出现另一会话的提问时才切换。
+        switched = self.binding(locator, self.screen('❯ A completely different question for t2', '', '● A different explanation that belongs to the other session.'),
+                                {'return_value': {'session_id': 'other', 'path': None, 'root': self.home / 'projects'}})
+        self.assertEqual((switched['binding']['session_id'], switched['binding']['session_source']),
+                         ('other-session', 'terminal_question'))
+
+    def test_unmatched_pane_and_registered_session_without_log_explains_how_to_proceed(self):
+        result = self.binding(RolloutLocator(), self.screen('  ⎿  Ran 4 tests in 0.012s'),
+                              {'return_value': {'session_id': 'empty-session', 'path': None,
+                                                'root': self.home / 'projects'}})
+        self.assertIsNone(result['path'])
+        self.assertIn('waiting for its log', result['error'])
+        self.assertIn('Show a question or reply on the source pane', result['error'])
+        self.assertEqual((result['diagnostics']['visible_questions'], result['diagnostics']['visible_notes']), (0, 0))
 
     def test_waiting_state_names_claude_when_nothing_identifies_the_session(self):
         locator = RolloutLocator()
