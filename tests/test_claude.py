@@ -401,7 +401,10 @@ class ClaudeBindingTest(unittest.TestCase):
         self.assertEqual(visible_questions('❯ Add a greeting module\n\n● Added greeting.py\n\n❯ \n'), ['Addagreetingmodule'])
         self.assertEqual(visible_questions('❯ Add a greeting module\n\n' + self.BOX.replace('❯ \n', '❯ still typing a long draft\n')),
                          ['Addagreetingmodule'])
-        self.assertEqual(visible_questions(screen.replace('Add a greeting module', 'Add greeting')), [])
+        # 中文等语言的提问通常很短；已提交的短提问同样足以确认会话，过短的除外。
+        self.assertEqual(visible_questions(screen.replace('Add a greeting module', '推送仓库')), ['推送仓库'])
+        self.assertEqual(visible_questions(screen.replace('Add a greeting module', 'Go on')), ['Goon'])
+        self.assertEqual(visible_questions(screen.replace('Add a greeting module', '好的')), [])
         # 早期画面的“> 提问”格式继续有效。
         self.assertEqual(visible_questions('  > Add a greeting module\n  ⎿  Done\n\n❯ \n'), ['Addagreetingmodule'])
 
@@ -409,7 +412,7 @@ class ClaudeBindingTest(unittest.TestCase):
         self.distinguish_other()
         note = 'It defines greet(), which returns a greeting for the given name.'
         screen = self.screen('● ' + note, '', '  ⎿  Read(10 lines)', '', '● Read(greeting.py)…')
-        self.assertEqual(visible_notes(screen), [note.replace(' ', '')])
+        self.assertEqual(visible_notes(screen), ['Itdefinesgreetwhichreturnsagreetingforthegivenname'])
         result = RolloutLocator().terminal_locator.recover('herdr', 'claude-pane', PROJECT, self.home / 'projects',
                                                            screen=screen, agent='claude')
         self.assertEqual(result['session_id'], SESSION)
@@ -417,6 +420,28 @@ class ClaudeBindingTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'no sufficiently long'):
             RolloutLocator().terminal_locator.recover('herdr', 'claude-pane', PROJECT, self.home / 'projects',
                                                       screen=self.screen('● Read(greeting.py)…', '● Done.'), agent='claude')
+
+    def test_short_question_and_formatted_log_text_match_the_plain_terminal_text(self):
+        # 终端显示的是去掉 Markdown 标记和多余空白的文本，日志中则保留反引号等原文。
+        records = rows()
+        for record in records:
+            message = record.get('message') or {}
+            if record.get('uuid') == 't1':
+                message['content'] = '又不能识别了'
+            if record.get('uuid') == 'a4':
+                message['content'][0]['text'] = '推送完成，GitHub 上的 `main` 现在与本地一致，最新提交是 `a65739b`。'
+        write(self.source, records)
+        self.distinguish_other()
+        shown = '推送完成，GitHub 上的 main 现在与本地一致，最新提交是 a65739b。'
+        question = self.screen('❯ 又不能识别了', '', '● 正在检查')
+        reply = self.screen('● ' + shown, '', '  ⎿  Ran 4 tests in 0.012s')
+        self.assertEqual((visible_questions(question), visible_notes(question)), (['又不能识别了'], []))
+        self.assertEqual((visible_questions(reply), visible_notes(reply)),
+                         ([], ['推送完成GitHub上的main现在与本地一致最新提交是a65739b']))
+        for screen in (question, reply):
+            result = RolloutLocator().terminal_locator.recover('herdr', 'claude-pane', PROJECT, self.home / 'projects',
+                                                               screen=screen, agent='claude')
+            self.assertEqual(result['session_id'], SESSION)
 
     def test_pane_content_identifies_session_before_process_registration(self):
         self.distinguish_other()

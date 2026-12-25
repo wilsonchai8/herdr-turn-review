@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import unicodedata
 
 from .history import PagedRolloutReader, complete_end, page_start
 from .parser import RolloutParser, _path, _single_side_diff
@@ -394,12 +395,17 @@ def claude_sessions(root, project):
     return sorted(sessions, key=lambda session: (-session['mtime'], str(session['path'])))
 
 
+def comparable(text):
+    """只保留字母、数字和汉字。终端显示的是去掉 Markdown 标记和多余空白的文本，
+    与日志中的原文按字符逐一比对会因反引号、星号和标点不同而无法匹配。"""
+    return ''.join(char for char in unicodedata.normalize('NFC', text) if char.isalnum())
+
+
 def recent_questions(path):
     """定位尾部 100 轮，提取用户提问和 assistant 正文，返回 (会话 ID, 提问集合, 正文拼接)。
 
     提问被滚出画面后，画面中的 assistant 正文段落仍可用来确认来源会话。
     """
-    from .terminal_binding import normalized
     questions = set()
     notes = []
     with path.open('rb') as stream:
@@ -415,18 +421,18 @@ def recent_questions(path):
                 continue
             text = prompt_text(record)
             if text:
-                questions.add(normalized(text))
+                questions.add(comparable(text))
             message = record.get('message') if isinstance(record, dict) and not record.get('isSidechain') else None
             content = message.get('content') if isinstance(message, dict) else None
             if record.get('type') == 'assistant' and isinstance(content, list):
-                notes.extend(normalized(block['text']) for block in content
+                notes.extend(comparable(block['text']) for block in content
                              if isinstance(block, dict) and block.get('type') == 'text' and isinstance(block.get('text'), str))
     return identifier, questions, '\x00'.join(notes)
 
 
 def visible_notes(text):
     """画面中 assistant 正文的段落首行；工具调用行、结果行、状态行和过短文本不作为依据。"""
-    from .terminal_binding import normalized, plain_terminal_text
+    from .terminal_binding import plain_terminal_text
     notes = []
     for line in plain_terminal_text(text).splitlines():
         match = re.match(r'^\s*[●⏺]\s+(.+?)\s*$', line)
@@ -434,9 +440,9 @@ def visible_notes(text):
             continue
         value = match.group(1)
         # 工具调用显示为“名称(参数)”，例如 Read(file)。
-        if re.match(r'^[\w.-]+\(', value) or '…' in value or '...' in value or len(normalized(value)) < 24:
+        if re.match(r'^[\w.-]+\(', value) or '…' in value or '...' in value or len(comparable(value)) < 24:
             continue
-        notes.append(normalized(value))
+        notes.append(comparable(value))
     return notes[:8]
 
 
@@ -449,7 +455,7 @@ def visible_questions(text):
 
     输入框位于两条横线之间。无法确认输入框时，最后一条提问之后必须已出现回复或工具行。
     """
-    from .terminal_binding import normalized, plain_terminal_text
+    from .terminal_binding import plain_terminal_text
     lines = plain_terminal_text(text).splitlines()
     questions = []
     prompts = [index for index, line in enumerate(lines) if re.match(r'^ {0,2}(?:❯|>)\s+\S', line)]
@@ -494,8 +500,9 @@ def visible_questions(text):
             if not following or (not boxed and index == last and not following.startswith(REPLY)):
                 continue
             text = match.group(1)
-        value = normalized(text)
-        if len(value) >= 12 and '…' not in value and '...' not in value:
+        # 已提交的提问一定写在来源会话的日志里，短提问也足以确认；过短的只会造成多份命中而不被采用。
+        value = comparable(text)
+        if len(value) >= 4 and '…' not in text and '...' not in text:
             questions.append(value)
     return questions
 
